@@ -1,6 +1,6 @@
 # Infiniteless Server Registry
 
-Public server list for the Infiniteless LEGO building game.
+Public server list for the Infiniteless brick building game.
 
 ## How It Works
 
