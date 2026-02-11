@@ -1,0 +1,52 @@
+name: Cleanup Inactive Servers
+
+on:
+  schedule:
+    # Run every hour
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Find and remove inactive servers
+        run: |
+          CURRENT_TIME=$(date -u +%s)
+          TIMEOUT=86400  # 24 hours in seconds
+          REMOVED=0
+
+          for file in servers/*.json; do
+            if [ ! -f "$file" ]; then
+              continue
+            fi
+
+            LAST_HEARTBEAT=$(jq -r '.lastHeartbeat' "$file")
+            SERVER_NAME=$(jq -r '.serverName' "$file")
+
+            # Convert ISO 8601 to Unix timestamp
+            HEARTBEAT_TIME=$(date -u -d "$LAST_HEARTBEAT" +%s 2>/dev/null || echo "0")
+
+            AGE=$((CURRENT_TIME - HEARTBEAT_TIME))
+
+            if [ "$AGE" -gt "$TIMEOUT" ]; then
+              echo "Removing inactive server: $SERVER_NAME (last seen $AGE seconds ago)"
+              git rm "$file"
+              REMOVED=$((REMOVED + 1))
+            fi
+          done
+
+          if [ "$REMOVED" -gt 0 ]; then
+            git config user.name "Server Registry Bot"
+            git config user.email "bot@infiniteless.dev"
+            git commit -m "Remove $REMOVED inactive server(s)"
+            git push
+          else
+            echo "No inactive servers found"
+          fi

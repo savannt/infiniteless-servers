@@ -1,0 +1,121 @@
+name: Auto-Register Server
+
+on:
+  repository_dispatch:
+    types: [register-server]
+  workflow_dispatch:
+    inputs:
+      server_data:
+        description: 'Server data JSON'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Parse server data
+        id: parse
+        run: |
+          if [ "${{ github.event_name }}" = "repository_dispatch" ]; then
+            SERVER_DATA='${{ toJson(github.event.client_payload) }}'
+          else
+            SERVER_DATA='${{ github.event.inputs.server_data }}'
+          fi
+
+          echo "data<<EOF" >> $GITHUB_OUTPUT
+          echo "$SERVER_DATA" | jq . >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+          # Extract server ID for filename
+          SERVER_ID=$(echo "$SERVER_DATA" | jq -r '.serverId // empty')
+          if [ -z "$SERVER_ID" ]; then
+            echo "Error: serverId is required"
+            exit 1
+          fi
+
+          echo "server_id=$SERVER_ID" >> $GITHUB_OUTPUT
+          echo "filename=servers/${SERVER_ID}.json" >> $GITHUB_OUTPUT
+
+      - name: Validate server data
+        run: |
+          SERVER_DATA='${{ steps.parse.outputs.data }}'
+
+          # Required fields
+          for field in serverId serverName ip port publicKey signature lastHeartbeat; do
+            if ! echo "$SERVER_DATA" | jq -e ".$field" > /dev/null; then
+              echo "Error: Missing required field: $field"
+              exit 1
+            fi
+          done
+
+          # Validate IP format (basic check)
+          IP=$(echo "$SERVER_DATA" | jq -r '.ip')
+          if ! echo "$IP" | grep -E '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+            echo "Error: Invalid IP format"
+            exit 1
+          fi
+
+          # Validate port range
+          PORT=$(echo "$SERVER_DATA" | jq -r '.port')
+          if [ "$PORT" -lt 1 ] || [ "$PORT" -gt 65535 ]; then
+            echo "Error: Port must be between 1-65535"
+            exit 1
+          fi
+
+          echo "Validation passed"
+
+      - name: Check if update or new entry
+        id: check
+        run: |
+          FILENAME="${{ steps.parse.outputs.filename }}"
+
+          if [ -f "$FILENAME" ]; then
+            echo "exists=true" >> $GITHUB_OUTPUT
+            echo "action=update" >> $GITHUB_OUTPUT
+          else
+            echo "exists=false" >> $GITHUB_OUTPUT
+            echo "action=create" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Verify signature for updates
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          # TODO: Implement signature verification
+          # For now, we'll allow updates but this should verify the signature
+          # matches the public key in the existing entry
+          echo "Signature verification placeholder (implement RSA verification)"
+
+      - name: Write server entry
+        run: |
+          FILENAME="${{ steps.parse.outputs.filename }}"
+          SERVER_DATA='${{ steps.parse.outputs.data }}'
+
+          # Pretty-print JSON
+          echo "$SERVER_DATA" | jq . > "$FILENAME"
+
+          echo "Written to $FILENAME"
+
+      - name: Commit and push
+        run: |
+          git config user.name "Server Registry Bot"
+          git config user.email "bot@infiniteless.dev"
+
+          FILENAME="${{ steps.parse.outputs.filename }}"
+          ACTION="${{ steps.check.outputs.action }}"
+          SERVER_NAME=$(jq -r '.serverName' "$FILENAME")
+
+          git add "$FILENAME"
+
+          if [ "$ACTION" = "create" ]; then
+            git commit -m "Add server: $SERVER_NAME"
+          else
+            git commit -m "Update server: $SERVER_NAME"
+          fi
+
+          git push
